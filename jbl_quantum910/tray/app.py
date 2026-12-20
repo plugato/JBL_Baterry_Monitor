@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-import threading
 import argparse
+import os
 import sys
+import threading
 import time
-from datetime import datetime
 from typing import Optional
 
-from ..protocol import BatterySample, MuteSample
-from ..transport import HidrawBatteryReader, PyUsbBatteryReader, find_hidraw_device
+from .. import __version__
 from ..device import Quantum910
+from ..log import log as _log
+from ..protocol.packets import BatterySample, MuteSample
+from ..transport.hidraw import HidrawBatteryReader, find_hidraw_device
+from ..transport.pyusb import PyUsbBatteryReader
 from ..transport.usbhid import HidV1Link
+from .cache import CACHE_SOURCE, format_age as _format_age, load_cached_battery, save_cached_battery
 from .controls import TrayControls
+from .icons import battery_icon_name, ensure_number_icon, number_icon_dir as _number_icon_dir
 
+# Passive reports (08 xx) only arrive when the level changes: query actively when older than this.
 FEATURE_POLL_SECONDS = 30.0
 
 
@@ -53,32 +59,34 @@ def _import_appindicator():
         sys.exit(1)
 
 
-def _log(msg: str) -> None:
-    # Journald/systemd friendly: timestamp + flush
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
-
-
 class BatteryTrayApp:
-    def __init__(self, refresh_seconds: float, prefer_pyusb: bool, pyusb_detach: bool):
+    HIDRAW_RESCAN_SECONDS = 10.0
+    CACHE_SAVE_SECONDS = 60.0
+
+    def __init__(self, refresh_seconds: float, prefer_pyusb: bool, number_icon: bool = True):
         self.refresh_seconds = max(0.2, refresh_seconds)
-        self._reading = threading.Lock()
         self.prefer_pyusb = prefer_pyusb
+        self.number_icon = number_icon
 
         self.Gtk, self.GLib, self.AppIndicator = _import_appindicator()
 
-        self.last_sample: Optional[BatterySample] = None
+        # Start from the last saved reading so a restart doesn't show "?" until
+        # the headset happens to send a new battery report.
+        self.last_sample: Optional[BatterySample] = load_cached_battery()
         self.last_mute_sample: Optional[MuteSample] = None
         self._last_label: Optional[str] = None
+        self._last_icon: Optional[str] = None
         self._last_logged_error: Optional[str] = None
         self._last_logged_percent: Optional[int] = None
         self._is_muted: bool = False
+        self._was_stale: Optional[bool] = None
+        self._last_cache_save = 0.0
+        self._reading = threading.Lock()
 
-        hidraw = find_hidraw_device()
-        self.hidraw_reader = HidrawBatteryReader(hidraw) if hidraw else None
-        # Keep `pyusb_detach` for CLI compatibility, but the default behavior
-        # now mirrors `jbl_battery_simple.py` (best-effort detach if active).
-        self.pyusb_reader = PyUsbBatteryReader(timeout_ms=1000)
+        self.hidraw_reader: Optional[HidrawBatteryReader] = None
+        self._last_hidraw_scan = 0.0
+        self._rescan_hidraw()
+        self.pyusb_reader = PyUsbBatteryReader()
 
         self.indicator = self.AppIndicator.Indicator.new(
             "jbl-quantum910-battery",
@@ -86,34 +94,44 @@ class BatteryTrayApp:
             self.AppIndicator.IndicatorCategory.HARDWARE,
         )
         self.indicator.set_status(self.AppIndicator.IndicatorStatus.ACTIVE)
+        self._icon_dir = _number_icon_dir()
+        if self.number_icon:
+            os.makedirs(self._icon_dir, exist_ok=True)
+            self.indicator.set_icon_theme_path(self._icon_dir)
+        try:
+            self.indicator.set_title("JBL Quantum910 Battery")
+        except Exception:
+            pass
 
         self.menu = self._build_menu()
         self.indicator.set_menu(self.menu)
 
-        # First render
         self._render()
-        _log(f"Tray iniciado. prefer_pyusb={self.prefer_pyusb} hidraw={hidraw!s}")
+        hidraw = self.hidraw_reader.path if self.hidraw_reader else None
+        _log(f"Tray iniciado (v{__version__}). prefer_pyusb={self.prefer_pyusb} hidraw={hidraw!s}")
+        if self.last_sample is not None:
+            age = _format_age(max(0.0, time.time() - self.last_sample.ts))
+            _log(f"Último valor salvo: {self.last_sample.percent}% (há {age})")
 
-        # Periodic updates
         self.GLib.timeout_add(int(self.refresh_seconds * 1000), self._tick)
 
     def _build_menu(self):
         menu = self.Gtk.Menu()
 
         item_refresh = self.Gtk.MenuItem(label="Atualizar agora")
-        item_refresh.connect("activate", lambda *_: self._force_refresh())
+        item_refresh.connect("activate", lambda *_: self._tick())
         menu.append(item_refresh)
 
         item_sep = self.Gtk.SeparatorMenuItem()
         menu.append(item_sep)
 
+        # Settings (ANC, sidetone, auto power off, lighting) via HIDV1 feature reports.
+        self.controls = TrayControls(self.Gtk, self.GLib, self._pyusb_device, _log)
+        self.controls.attach(menu, position=1)
+
         item_quit = self.Gtk.MenuItem(label="Sair")
         item_quit.connect("activate", lambda *_: self._quit())
         menu.append(item_quit)
-
-        # Settings submenus (ANC, sidetone, auto power off). Needs the pyusb handle the tray owns.
-        self.controls = TrayControls(self.Gtk, self.GLib, self._pyusb_device, _log)
-        self.controls.attach(menu, position=1)
 
         menu.show_all()
         return menu
@@ -122,50 +140,6 @@ class BatteryTrayApp:
         """The claimed pyusb device (or None when the headset is not ready / hidraw mode)."""
         reader = self.pyusb_reader
         return getattr(reader, "_device", None) if getattr(reader, "_claimed", False) else None
-
-    def _quit(self):
-        try:
-            if self.hidraw_reader:
-                self.hidraw_reader.close()
-            self.pyusb_reader.close()
-        finally:
-            self.Gtk.main_quit()
-
-    def _battery_icon_name(self, percent: Optional[int], is_muted: bool = False) -> str:
-        """Get icon name based on battery level and mute status."""
-        if is_muted:
-            # Use microphone-muted icon when muted
-            # Try multiple icon names for compatibility
-            return "microphone-sensitivity-muted-symbolic"
-            # Alternatives: "audio-input-microphone-muted-symbolic", "microphone-disabled-symbolic"
-        
-        if percent is None:
-            return "battery-missing-symbolic"
-        if percent >= 95:
-            return "battery-full-symbolic"
-        if percent >= 75:
-            return "battery-good-symbolic"
-        if percent >= 40:
-            return "battery-medium-symbolic"
-        if percent >= 15:
-            return "battery-low-symbolic"
-        return "battery-caution-symbolic"
-
-    def _read_once(self) -> Optional[BatterySample]:
-        # Choose reading order.
-        readers = []
-        if self.prefer_pyusb:
-            readers = [("pyusb", self.pyusb_reader.poll), ("hidraw", (self.hidraw_reader.poll if self.hidraw_reader else None))]
-        else:
-            readers = [("hidraw", (self.hidraw_reader.poll if self.hidraw_reader else None)), ("pyusb", self.pyusb_reader.poll)]
-
-        for _, fn in readers:
-            if fn is None:
-                continue
-            sample = fn()
-            if sample is not None:
-                return sample
-        return None
 
     def _read_battery_feature(self) -> Optional[BatterySample]:
         """Read battery via HIDV1 Feature 0x49 on the already-claimed pyusb device."""
@@ -181,66 +155,62 @@ class BatteryTrayApp:
             return None
         return BatterySample(percent=percent, source="feature", raw_hex=f"49 {percent:02x}", ts=time.time())
 
-    def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
-        """Read both battery and mute status from device."""
-        # Priority: read battery using poll (original method that worked)
-        # Then try to read mute separately if needed
-        readers = []
-        if self.prefer_pyusb:
-            readers = [("pyusb", self.pyusb_reader.poll), ("hidraw", (self.hidraw_reader.poll if self.hidraw_reader else None))]
-        else:
-            readers = [("hidraw", (self.hidraw_reader.poll if self.hidraw_reader else None)), ("pyusb", self.pyusb_reader.poll)]
-
-        battery_sample = None
-        for _, fn in readers:
-            if fn is None:
-                continue
-            try:
-                battery_sample = fn()
-                if battery_sample is not None:
-                    break
-            except Exception:
-                continue
-        
-        # Passive reports (08 xx) only arrive when the level changes: query it actively when stale.
-        if battery_sample is None:
-            stale = self.last_sample is None or time.time() - self.last_sample.ts > FEATURE_POLL_SECONDS
-            if stale:
-                battery_sample = self._read_battery_feature()
-
-        # Try to read mute using poll_all (non-blocking, won't interfere if no data)
-        mute_sample = None
+    def _quit(self):
         try:
-            # Only try hidraw for mute (less intrusive)
             if self.hidraw_reader:
-                try:
-                    _, mute = self.hidraw_reader.poll_all()
-                    if mute is not None:
-                        mute_sample = mute
-                except Exception:
-                    pass
-            # Also try pyusb poll_all if hidraw didn't work
-            if mute_sample is None:
-                try:
-                    _, mute = self.pyusb_reader.poll_all()
-                    if mute is not None:
-                        mute_sample = mute
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        
+                self.hidraw_reader.close()
+            self.pyusb_reader.close()
+        finally:
+            self.Gtk.main_quit()
+        return False  # remove GLib signal source
+
+    def _rescan_hidraw(self) -> None:
+        """(Re)discover the hidraw node, e.g. when the headset is plugged in after startup."""
+        self._last_hidraw_scan = time.monotonic()
+        path = find_hidraw_device()
+        if self.hidraw_reader is not None and self.hidraw_reader.path == path:
+            return
+        if self.hidraw_reader is not None:
+            self.hidraw_reader.close()
+        self.hidraw_reader = HidrawBatteryReader(path) if path else None
+        if path:
+            _log(f"hidraw detectado: {path}")
+
+    def _readers(self):
+        readers = [self.hidraw_reader, self.pyusb_reader]
+        if self.prefer_pyusb:
+            readers.reverse()
+        return [r for r in readers if r is not None]
+
+    def _last_error(self) -> Optional[str]:
+        """Return an error only when no reader is healthy (one working source is enough)."""
+        errors = [reader.last_error for reader in self._readers()]
+        if not errors or not all(errors):
+            return None
+        return errors[0]
+
+    def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
+        """
+        Read battery and mute in a single pass per reader, so mute packets are not
+        discarded by a separate battery-only read.
+        """
+        hidraw_broken = self.hidraw_reader is None or self.hidraw_reader.last_error is not None
+        if hidraw_broken and time.monotonic() - self._last_hidraw_scan >= self.HIDRAW_RESCAN_SECONDS:
+            self._rescan_hidraw()
+
+        battery_sample: Optional[BatterySample] = None
+        mute_sample: Optional[MuteSample] = None
+        for reader in self._readers():
+            battery, mute = reader.poll_all()
+            battery_sample = battery_sample or battery
+            mute_sample = mute_sample or mute
+            if battery_sample is not None:
+                break
+        if battery_sample is None:
+            last = self.last_sample
+            if last is None or time.time() - last.ts > FEATURE_POLL_SECONDS:
+                battery_sample = self._read_battery_feature()
         return battery_sample, mute_sample
-
-    def _force_refresh(self):
-        def work():
-            with self._reading:
-                sample = self._read_once()
-            if sample is not None:
-                self.last_sample = sample
-            self.GLib.idle_add(lambda: (self._render(), False)[1])
-
-        threading.Thread(target=work, daemon=True).start()
 
     def _tick(self):
         """Timer: do the (blocking) USB reads off the GTK thread so the menu stays responsive."""
@@ -261,103 +231,96 @@ class BatteryTrayApp:
         return True  # keep timer
 
     def _apply_reads(self, battery_sample, mute_sample):
-        needs_render = False
-        
         if battery_sample is not None:
-            # Force render if battery changed
-            if self.last_sample is None or self.last_sample.percent != battery_sample.percent:
-                needs_render = True
             self.last_sample = battery_sample
-            if self._last_logged_percent != battery_sample.percent:
+            percent_changed = self._last_logged_percent != battery_sample.percent
+            if percent_changed:
                 _log(f"Bateria: {battery_sample.percent}% (fonte={battery_sample.source}, dados={battery_sample.raw_hex})")
                 self._last_logged_percent = battery_sample.percent
                 self._last_logged_error = None
+            # Keep the saved timestamp fresh (not only on change) so the age shown after a restart is real.
+            if percent_changed or battery_sample.ts - self._last_cache_save >= self.CACHE_SAVE_SECONDS:
+                save_cached_battery(battery_sample)
+                self._last_cache_save = battery_sample.ts
         else:
-            # Surface pyusb errors (most common: permission / claim interface)
-            err = getattr(self.pyusb_reader, "last_error", None)
+            err = self._last_error()
             if err and err != self._last_logged_error:
-                _log(f"Sem leitura. Erro pyusb: {err}")
+                _log(f"Sem leitura. Erro: {err}")
                 self._last_logged_error = err
-            # Even if no new battery data, keep rendering with last known value
-        
+
         if mute_sample is not None:
-            old_muted = self._is_muted
             self.last_mute_sample = mute_sample
-            if mute_sample.is_toggle:
-                # O código 0x2f 0x02 é um toggle - alterna o estado
-                self._is_muted = not self._is_muted
-                status = "MUTADO" if self._is_muted else "DESMUTADO"
-                emoji = "🔇" if self._is_muted else "🎤"
-                _log(f"Microfone {emoji} {status} (toggle detectado, fonte={mute_sample.source}, dados={mute_sample.raw_hex})")
-            else:
-                # 0x2f 0x00 = estado desmutado
-                self._is_muted = False
-                _log(f"Microfone 🎤 DESMUTADO (estado recebido, fonte={mute_sample.source}, dados={mute_sample.raw_hex})")
-            
-            # Force render if mute state changed
-            if old_muted != self._is_muted:
-                needs_render = True
-        
-        # Always render, but force update if something changed
-        if needs_render or (battery_sample is not None and self._last_label == "--%"):
-            self._last_label = None  # Force label update
+            if mute_sample.muted != self._is_muted:
+                self._is_muted = mute_sample.muted
+                status = "🔇 MUTADO" if self._is_muted else "🎤 DESMUTADO"
+                _log(f"Microfone {status} (fonte={mute_sample.source}, dados={mute_sample.raw_hex})")
+
         self._render()
         self.controls.maybe_refresh()
         return False  # one-shot idle callback
 
+    def _is_stale(self) -> bool:
+        """
+        True when the headset is unreachable, so the shown value may be outdated.
+        Not time-based: the headset only reports battery on connect and when the value
+        changes, so a long gap between reports is normal.
+        """
+        return self.last_sample is not None and self._last_error() is not None
+
+    def _icon_name(self, percent: Optional[int], stale: bool) -> str:
+        if self.number_icon and percent is not None:
+            try:
+                return ensure_number_icon(percent, self._is_muted, self._icon_dir, stale)
+            except OSError as e:
+                _log(f"Erro ao gerar ícone com número: {e}")
+        return battery_icon_name(percent, self._is_muted)
+
     def _render(self):
         percent = self.last_sample.percent if self.last_sample else None
-        icon = self._battery_icon_name(percent, self._is_muted)
-        # Force icon update by setting it again
-        self.indicator.set_icon_full(icon, "JBL Quantum910 Battery")
-        # Also try setting status to force refresh
-        self.indicator.set_status(self.AppIndicator.IndicatorStatus.ACTIVE)
+        stale = self._is_stale()
+        if stale != self._was_stale and self._was_stale is not None:
+            _log("Fone inacessível: valor da bateria pode estar desatualizado" if stale else "Fone acessível novamente")
+        self._was_stale = stale
+        icon = self._icon_name(percent, stale)
+        if icon != self._last_icon:
+            self.indicator.set_icon_full(icon, "JBL Quantum910 Battery")
+            self._last_icon = icon
 
-        err = getattr(self.pyusb_reader, "last_error", None)
+        err = self._last_error()
         if percent is not None:
-            mute_indicator = " 🔇" if self._is_muted else ""
-            label = f"{percent}%{mute_indicator}"
+            label = f"{percent}%{' 🔇' if self._is_muted else ''}"
         elif err:
             label = "ERR"
         else:
             label = "--%"
-        
-        # Always update label if we have battery data or if label changed
-        # Force update if we have data but label is still showing "--%"
-        should_update = (
-            label != self._last_label or 
-            self._last_label is None or
-            (percent is not None and self._last_label == "--%")
-        )
-        
-        if should_update:
+
+        if label != self._last_label:
             try:
                 self.indicator.set_label(label, "")
                 self._last_label = label
-                # Log when label is updated for debugging
-                if percent is not None:
-                    _log(f"Tray label atualizado: {label}")
             except Exception as e:
                 # Some tray implementations don't support set_label
                 _log(f"Erro ao atualizar label: {e}")
-                pass
 
-        # Tooltip with freshness + source + mute status
+        mute_status = "🔇 MUTADO" if self._is_muted else "🎤 Ativo"
         if self.last_sample:
-            age_s = max(0.0, time.time() - self.last_sample.ts)
-            mute_status = "🔇 MUTADO" if self._is_muted else "🎤 Ativo"
-            tip = f"JBL Quantum910: {self.last_sample.percent}%\nMicrofone: {mute_status}\nFonte: {self.last_sample.source}\nAtualizado há: {age_s:.0f}s\nDados: {self.last_sample.raw_hex}"
+            age = _format_age(max(0.0, time.time() - self.last_sample.ts))
+            if stale:
+                note = " (pode estar DESATUALIZADO: fone sem comunicação)"
+            elif self.last_sample.source == CACHE_SOURCE:
+                note = " (último valor salvo, aguardando nova leitura)"
+            else:
+                note = ""
+            tip = (
+                f"JBL Quantum910: {self.last_sample.percent}%{note}\nMicrofone: {mute_status}\n"
+                f"Fonte: {self.last_sample.source}\nAtualizado há: {age}\nDados: {self.last_sample.raw_hex}"
+            )
         else:
-            src = "hidraw" if self.hidraw_reader else "pyusb"
-            extra = ""
-            if src == "pyusb" and getattr(self.pyusb_reader, "last_error", None):
-                extra = f"\nErro: {self.pyusb_reader.last_error}"
-            mute_status = "🔇 MUTADO" if self._is_muted else "🎤 Ativo"
-            tip = f"JBL Quantum910: sem leitura ainda\nMicrofone: {mute_status}\nTentando via: {src}{extra}\nDica: use o fone (volume/botões) para gerar tráfego."
-        try:
-            self.indicator.set_title("JBL Quantum910 Battery")
-        except Exception:
-            pass
+            extra = f"\nErro: {err}" if err else ""
+            tip = (
+                f"JBL Quantum910: sem leitura ainda\nMicrofone: {mute_status}{extra}\n"
+                "O fone só informa a bateria ao conectar e quando o valor muda."
+            )
         # Some implementations show tooltip via icon description:
         try:
             self.indicator.set_icon_desc(tip)
@@ -365,16 +328,17 @@ class BatteryTrayApp:
             pass
 
     def run(self):
-        # Handle Ctrl+C nicely when launched from terminal
+        # Python signal handlers don't run while Gtk.main() blocks in C; let GLib handle them.
         import signal
 
-        signal.signal(signal.SIGINT, lambda *_: self._quit())
-        signal.signal(signal.SIGTERM, lambda *_: self._quit())
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, sig, self._quit)
         self.Gtk.main()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="JBL Quantum910 tray battery monitor (AppIndicator)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--refresh", type=float, default=1.0, help="Intervalo de atualização em segundos (default: 1.0)")
     parser.add_argument(
         "--prefer-pyusb",
@@ -391,18 +355,17 @@ def main() -> int:
         action="store_true",
         help="(compat) Ignorado: o comportamento padrão já tenta detach best-effort como no jbl_battery_simple.py",
     )
+    parser.add_argument(
+        "--no-number-icon",
+        action="store_true",
+        help="Usa os ícones de bateria do tema em vez do ícone com o número da porcentagem",
+    )
     args = parser.parse_args()
 
     app = BatteryTrayApp(
         refresh_seconds=args.refresh,
         prefer_pyusb=(not args.prefer_hidraw),
-        pyusb_detach=args.pyusb_detach_kernel,
+        number_icon=not args.no_number_icon,
     )
     app.run()
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-

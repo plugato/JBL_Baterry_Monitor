@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Optional
 
-from .constants import MUTE_OFF, MUTE_TOGGLE, REPORT_BATTERY, REPORT_MUTE
+from .constants import REPORT_BATTERY, REPORT_MUTE
 
 
 @dataclass
@@ -18,7 +19,6 @@ class BatterySample:
 
 @dataclass
 class MuteSample:
-    is_toggle: bool  # True se é toggle (0x02), False se é estado (0x00)
     muted: bool  # True se mutado, False se desmutado
     source: str
     raw_hex: str
@@ -34,16 +34,32 @@ def parse_battery_from_packet(packet: bytes) -> Optional[int]:
     return None
 
 
-def parse_mute_from_packet(packet: bytes) -> Optional[tuple[bool, bool]]:
+def parse_mute_from_packet(packet: bytes) -> Optional[bool]:
     """
-    Parse mute status from a packet (Report ID 0x2f).
-    - 0x2f 0x02 = toggle mute (botão pressionado) -> retorna (True, True) = toggle
-    - 0x2f 0x00 = estado desmutado -> retorna (False, False) = desmutado
-    Returns (is_toggle, is_muted) or None if not a mute packet.
+    Parse the microphone mute state (Report ID 0x06): 0x06 0x01 = muted, 0x06 0x00 = unmuted.
+
+    The headset also sends it in the status burst on connect, so it's an absolute state.
+    Report 0x2f is only the button press/release (0x2f 0x02 then 0x2f 0x00 on every press),
+    not the mute state, so it is ignored.
     """
-    if len(packet) >= 2 and packet[0] == REPORT_MUTE:
-        if packet[1] == MUTE_TOGGLE:
-            return (True, True)  # Toggle - precisa alternar estado
-        elif packet[1] == MUTE_OFF:
-            return (False, False)  # Estado desmutado
+    if len(packet) >= 2 and packet[0] == REPORT_MUTE and packet[1] in (0x00, 0x01):
+        return packet[1] == 0x01
     return None
+
+
+def hex_bytes(data: bytes) -> str:
+    return " ".join(f"{b:02x}" for b in data[:8])
+
+
+def parse_packets(packets, source: str) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
+    """Return the latest battery and mute samples found in a sequence of packets."""
+    last_battery: Optional[BatterySample] = None
+    last_mute: Optional[MuteSample] = None
+    for data in packets:
+        percent = parse_battery_from_packet(data)
+        if percent is not None:
+            last_battery = BatterySample(percent=percent, source=source, raw_hex=hex_bytes(data), ts=time.time())
+        muted = parse_mute_from_packet(data)
+        if muted is not None:
+            last_mute = MuteSample(muted=muted, source=source, raw_hex=hex_bytes(data), ts=time.time())
+    return last_battery, last_mute

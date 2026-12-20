@@ -22,8 +22,10 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="lista propriedades conhecidas (não acessa o headset)")
     sub.add_parser("status", help="lê todas as propriedades")
-    g = sub.add_parser("get"); g.add_argument("name", choices=sorted(PROPS))
-    s = sub.add_parser("set"); s.add_argument("name", choices=sorted(n for n, p in PROPS.items() if p.set_id))
+    g = sub.add_parser("get")
+    g.add_argument("name", choices=sorted(PROPS))
+    s = sub.add_parser("set")
+    s.add_argument("name", choices=sorted(n for n, p in PROPS.items() if p.set_id))
     s.add_argument("value")
     a = ap.parse_args(argv)
 
