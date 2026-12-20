@@ -48,22 +48,24 @@ class TrayControls:
 
     # -- menu ------------------------------------------------------------
     def attach(self, menu, position: int = 1) -> None:
+        """Flat layout (header + radio items): some panels (COSMIC) do not render nested submenus."""
         for name, title, options in SECTIONS:
-            parent = self.Gtk.MenuItem(label=title)
-            sub = self.Gtk.Menu()
+            menu.insert(self.Gtk.SeparatorMenuItem(), position)
+            position += 1
+            header = self.Gtk.MenuItem(label=title)
+            header.set_sensitive(False)
+            menu.insert(header, position)
+            position += 1
             group = None
             self._items[name] = []
             for label, set_value, read_value in options:
-                item = (self.Gtk.RadioMenuItem(label=label) if group is None
-                        else self.Gtk.RadioMenuItem.new_with_label_from_widget(group, label))
+                item = (self.Gtk.RadioMenuItem(label="   " + label) if group is None
+                        else self.Gtk.RadioMenuItem.new_with_label_from_widget(group, "   " + label))
                 group = group or item
                 item.connect("toggled", self._on_toggled, name, set_value)
-                sub.append(item)
+                menu.insert(item, position)
+                position += 1
                 self._items[name].append((item, read_value))
-            parent.set_submenu(sub)
-            menu.insert(parent, position)
-            position += 1
-        menu.insert(self.Gtk.SeparatorMenuItem(), position)
 
     def _on_toggled(self, widget, name: str, value) -> None:
         if self._updating or not widget.get_active():

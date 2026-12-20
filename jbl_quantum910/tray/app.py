@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import argparse
 import sys
 import time
@@ -10,7 +11,11 @@ from typing import Optional
 
 from ..protocol import BatterySample, MuteSample
 from ..transport import HidrawBatteryReader, PyUsbBatteryReader, find_hidraw_device
+from ..device import Quantum910
+from ..transport.usbhid import HidV1Link
 from .controls import TrayControls
+
+FEATURE_POLL_SECONDS = 30.0
 
 
 def _import_appindicator():
@@ -57,6 +62,7 @@ def _log(msg: str) -> None:
 class BatteryTrayApp:
     def __init__(self, refresh_seconds: float, prefer_pyusb: bool, pyusb_detach: bool):
         self.refresh_seconds = max(0.2, refresh_seconds)
+        self._reading = threading.Lock()
         self.prefer_pyusb = prefer_pyusb
 
         self.Gtk, self.GLib, self.AppIndicator = _import_appindicator()
@@ -161,6 +167,20 @@ class BatteryTrayApp:
                 return sample
         return None
 
+    def _read_battery_feature(self) -> Optional[BatterySample]:
+        """Read battery via HIDV1 Feature 0x49 on the already-claimed pyusb device."""
+        dev = self._pyusb_device()
+        if dev is None:
+            return None
+        try:
+            percent = Quantum910(HidV1Link.from_device(dev)).battery()
+        except Exception as e:  # noqa: BLE001
+            _log(f"Leitura ativa da bateria falhou: {e}")
+            return None
+        if not 0 <= percent <= 100:
+            return None
+        return BatterySample(percent=percent, source="feature", raw_hex=f"49 {percent:02x}", ts=time.time())
+
     def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
         """Read both battery and mute status from device."""
         # Priority: read battery using poll (original method that worked)
@@ -182,6 +202,12 @@ class BatteryTrayApp:
             except Exception:
                 continue
         
+        # Passive reports (08 xx) only arrive when the level changes: query it actively when stale.
+        if battery_sample is None:
+            stale = self.last_sample is None or time.time() - self.last_sample.ts > FEATURE_POLL_SECONDS
+            if stale:
+                battery_sample = self._read_battery_feature()
+
         # Try to read mute using poll_all (non-blocking, won't interfere if no data)
         mute_sample = None
         try:
@@ -207,15 +233,34 @@ class BatteryTrayApp:
         return battery_sample, mute_sample
 
     def _force_refresh(self):
-        sample = self._read_once()
-        if sample is not None:
-            self.last_sample = sample
-        self._render()
+        def work():
+            with self._reading:
+                sample = self._read_once()
+            if sample is not None:
+                self.last_sample = sample
+            self.GLib.idle_add(lambda: (self._render(), False)[1])
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _tick(self):
-        # Read both battery and mute in a single pass
-        battery_sample, mute_sample = self._read_all_once()
-        
+        """Timer: do the (blocking) USB reads off the GTK thread so the menu stays responsive."""
+        if not self._reading.acquire(blocking=False):
+            return True  # previous read still running
+
+        def work():
+            try:
+                result = self._read_all_once()
+            except Exception as e:  # noqa: BLE001
+                _log(f"Erro na leitura: {e}")
+                result = (None, None)
+            finally:
+                self._reading.release()
+            self.GLib.idle_add(self._apply_reads, *result)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True  # keep timer
+
+    def _apply_reads(self, battery_sample, mute_sample):
         needs_render = False
         
         if battery_sample is not None:
@@ -258,7 +303,7 @@ class BatteryTrayApp:
             self._last_label = None  # Force label update
         self._render()
         self.controls.maybe_refresh()
-        return True  # keep timer
+        return False  # one-shot idle callback
 
     def _render(self):
         percent = self.last_sample.percent if self.last_sample else None
