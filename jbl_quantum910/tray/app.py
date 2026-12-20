@@ -99,7 +99,7 @@ class BatteryTrayApp:
             os.makedirs(self._icon_dir, exist_ok=True)
             self.indicator.set_icon_theme_path(self._icon_dir)
         try:
-            self.indicator.set_title("JBL Quantum910 Battery")
+            self.indicator.set_title("JBL Quantum910 Wireless (fone)")
         except Exception:
             pass
 
@@ -118,6 +118,12 @@ class BatteryTrayApp:
     def _build_menu(self):
         menu = self.Gtk.Menu()
 
+        # Header: makes clear this entry is the headset (and shows its current state).
+        self.item_status = self.Gtk.MenuItem(label="🎧 JBL Quantum910 Wireless")
+        self.item_status.set_sensitive(False)
+        menu.append(self.item_status)
+        menu.append(self.Gtk.SeparatorMenuItem())
+
         item_refresh = self.Gtk.MenuItem(label="Atualizar agora")
         item_refresh.connect("activate", lambda *_: self._tick())
         menu.append(item_refresh)
@@ -127,7 +133,7 @@ class BatteryTrayApp:
 
         # Settings (ANC, sidetone, auto power off, lighting) via HIDV1 feature reports.
         self.controls = TrayControls(self.Gtk, self.GLib, self._pyusb_device, _log)
-        self.controls.attach(menu, position=1)
+        self.controls.attach(menu, position=4)
 
         item_quit = self.Gtk.MenuItem(label="Sair")
         item_quit.connect("activate", lambda *_: self._quit())
@@ -283,12 +289,12 @@ class BatteryTrayApp:
         self._was_stale = stale
         icon = self._icon_name(percent, stale)
         if icon != self._last_icon:
-            self.indicator.set_icon_full(icon, "JBL Quantum910 Battery")
+            self.indicator.set_icon_full(icon, "JBL Quantum910 Wireless (fone)")
             self._last_icon = icon
 
         err = self._last_error()
         if percent is not None:
-            label = f"{percent}%{' 🔇' if self._is_muted else ''}"
+            label = f"🎧 {percent}%{' 🔇' if self._is_muted else ''}"
         elif err:
             label = "ERR"
         else:
@@ -304,6 +310,12 @@ class BatteryTrayApp:
 
         mute_status = "🔇 MUTADO" if self._is_muted else "🎤 Ativo"
         if self.last_sample:
+            state = "🔇 mutado" if self._is_muted else "🎤 ativo"
+            old = " · desatualizado" if stale else ""
+            self.item_status.set_label(f"🎧 JBL Quantum910 · 🔋 {self.last_sample.percent}% · {state}{old}")
+        else:
+            self.item_status.set_label("🎧 JBL Quantum910 · sem leitura ainda")
+        if self.last_sample:
             age = _format_age(max(0.0, time.time() - self.last_sample.ts))
             if stale:
                 note = " (pode estar DESATUALIZADO: fone sem comunicação)"
@@ -312,7 +324,7 @@ class BatteryTrayApp:
             else:
                 note = ""
             tip = (
-                f"JBL Quantum910: {self.last_sample.percent}%{note}\nMicrofone: {mute_status}\n"
+                f"🎧 Fone JBL Quantum910: {self.last_sample.percent}%{note}\nMicrofone: {mute_status}\n"
                 f"Fonte: {self.last_sample.source}\nAtualizado há: {age}\nDados: {self.last_sample.raw_hex}"
             )
         else:

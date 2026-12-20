@@ -141,6 +141,6 @@ def test_number_icon_svg():
 
 def test_ensure_number_icon_writes_file(tmp_path):
     name = tray.ensure_number_icon(42, True, str(tmp_path))
-    assert name == "jbl-quantum910-v2-42-muted"
-    assert tray.ensure_number_icon(42, False, str(tmp_path), stale=True) == "jbl-quantum910-v2-42-stale"
+    assert name == "jbl-quantum910-v3-42-muted"
+    assert tray.ensure_number_icon(42, False, str(tmp_path), stale=True) == "jbl-quantum910-v3-42-stale"
     assert any(p.name.startswith(name) for p in tmp_path.iterdir())

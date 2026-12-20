@@ -34,21 +34,28 @@ def number_icon_color(percent: int) -> str:
 
 def render_number_icon_svg(percent: int, is_muted: bool = False, stale: bool = False) -> str:
     """
-    Square icon with the battery percentage drawn in it. Some trays (e.g. COSMIC)
-    ignore AppIndicator labels and only draw the icon, so the number has to be in it.
-    Muted: red strike-through. Stale (no recent reading / headset not reachable):
-    dark gray with dimmed text, so an old value doesn't look current.
+    Square icon: a headset drawn on top and the battery percentage below, so it reads as
+    "the headset's battery" at tray size. Some trays (e.g. COSMIC) ignore AppIndicator labels
+    and only draw the icon, so everything has to be in it.
+    Colour follows the level (green/yellow/red). Muted: red strike-through. Stale (headset
+    unreachable): dark gray with dimmed text, so an old value doesn't look current.
     """
     text = str(percent)
-    fit = ' textLength="58" lengthAdjust="spacingAndGlyphs"' if len(text) >= 3 else ""
-    size = 34 if len(text) >= 3 else 42
+    fit = ' textLength="52" lengthAdjust="spacingAndGlyphs"' if len(text) >= 3 else ""
+    size = 22 if len(text) >= 3 else 26
     bg = "#424242" if stale else number_icon_color(percent)
     fg = "#9e9e9e" if stale else "#ffffff"
+    headset = (
+        f'<path d="M16 25 a16 16 0 0 1 32 0" fill="none" stroke="{fg}" stroke-width="4" stroke-linecap="round"/>'
+        f'<rect x="10" y="22" width="9" height="14" rx="4" fill="{fg}"/>'
+        f'<rect x="45" y="22" width="9" height="14" rx="4" fill="{fg}"/>'
+    )
     strike = '<line x1="6" y1="58" x2="58" y2="6" stroke="#ff1744" stroke-width="7" stroke-linecap="round"/>' if is_muted else ""
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
         f'<rect x="1" y="1" width="62" height="62" rx="14" fill="{bg}"/>'
-        f'<text x="32" y="{32 + size * 0.36:.0f}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" '
+        f"{headset}"
+        f'<text x="32" y="59" text-anchor="middle" font-family="DejaVu Sans, sans-serif" '
         f'font-weight="bold" font-size="{size}" fill="{fg}"{fit}>{text}</text>'
         f"{strike}</svg>"
     )
@@ -61,7 +68,7 @@ def number_icon_dir() -> str:
 
 def ensure_number_icon(percent: int, is_muted: bool, icon_dir: str, stale: bool = False) -> str:
     """Write the icon file (PNG when GdkPixbuf can rasterize SVG, else SVG) and return its icon name."""
-    name = f"jbl-quantum910-v2-{percent}{'-muted' if is_muted else ''}{'-stale' if stale else ''}"
+    name = f"jbl-quantum910-v3-{percent}{'-muted' if is_muted else ''}{'-stale' if stale else ''}"
     png, svg_path = os.path.join(icon_dir, f"{name}.png"), os.path.join(icon_dir, f"{name}.svg")
     if os.path.exists(png) or os.path.exists(svg_path):
         return name
