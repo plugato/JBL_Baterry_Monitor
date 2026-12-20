@@ -5,7 +5,18 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .protocol.hidv1 import PROPS, Prop, check_settable
+from .protocol.hidv1 import (
+    DEFAULT_LED_GROUPS,
+    DEFAULT_LED_SPEED,
+    LIGHTING_ANIMATION_ID,
+    LIGHTING_KEYFRAME_ID,
+    LightingEffect,
+    PROPS,
+    Prop,
+    check_settable,
+    encode_led_animation,
+    encode_led_keyframe,
+)
 from .transport.usbhid import HidV1Link
 
 
@@ -44,6 +55,29 @@ class Quantum910:
             elif time.monotonic() - stable_since >= quiet:
                 break
         return p.decode(last)
+
+    def get_led(self) -> dict:
+        """Last LED key frame written ({'group', 'rgb', 'effect'})."""
+        return self.get("lighting_keyframe")
+
+    def set_led(self, rgb, effect=LightingEffect.SOLID, speed: int = DEFAULT_LED_SPEED,
+                groups=DEFAULT_LED_GROUPS, interval: float = 0.1) -> dict:
+        """Set colour/effect of the LED groups, following the official app's sequence.
+
+        Turns the lighting on (0x4b=1), writes animation (0x4c) then key frame (0x4d) per group,
+        and leaves the lighting on. Returns the key frame read back.
+        """
+        effect = LightingEffect(effect)
+        frames = [(encode_led_animation(g, speed), encode_led_keyframe(g, rgb, effect)) for g in groups]
+        self.link.set_feature(PROPS["lighting_state"].set_id, b"\x01")
+        time.sleep(interval)
+        for anim, frame in frames:
+            self.link.set_feature(LIGHTING_ANIMATION_ID, anim)
+            time.sleep(interval)
+            self.link.set_feature(LIGHTING_KEYFRAME_ID, frame)
+            time.sleep(interval)
+        time.sleep(interval * 3)
+        return self.get_led()
 
     def snapshot(self) -> dict[str, Any]:
         out: dict[str, Any] = {}

@@ -31,17 +31,28 @@ Os report IDs `0x86/0x87/0x88` do HIDV3 **não existem** no Q910 [hardware].
 | auto_power_off | `0x75` | `0x75` | unidades de 5 min: 0, 6 (30 min), 12 (1 h), 24 (2 h) | hardware |
 | lighting | `0x4a` | `0x4b` | 0/1 | hardware |
 | firmware | `0x51` (12 B) | — | 4×(Build, Minor, Major); ordem inferida | hardware / inferido |
+| lighting_animation | `0x4c` | `0x4c` | 3 B: grupo, velocidade (padrão 100), nº de quadros | hardware |
+| lighting_keyframe | `0x4d` | `0x4d` | 7 B: grupo, id, R, G, B, efeito, segmento; o GET devolve o quadro do grupo 0 | hardware |
 | hardware_version | `0x50` | — | 2 B | hardware |
 | serial | `0x61` | — | 16 B ASCII (nunca registrado) | hardware |
 | game_chat_balance | `0x62` | — | somente leitura | hardware |
 | wireless_connection | `0x68` | — | 1 = conectado | hardware |
 | bluetooth_state | `0x47` | — | 0 ocioso, 1 conectado, 2 pareando | app |
-| mic_state | `0x67` | — | SET dá STALL: somente leitura | hardware |
+| mic_state | `0x67` | — | **1 = mic ativo, 0 = mutado** (confirmado pelo usuário no headset); SET dá STALL | hardware |
 | mic_noise_reduction | `0x63`/`0x64` | — | SET aceito sem efeito: tratado como leitura | hardware |
 | mic_agc | `0x65`/`0x66` | — | SET aceito sem efeito: tratado como leitura | hardware |
 | gesture_control | `0x29` (63 B) | — | não decodificado | desconhecido |
 
 IDs de dongle `0xf0..0xfb` e `0x5a`, `0x5b`, `0x69`, `0x6f`, `0x72` são lidos crus; significado **[desconhecido]**.
+
+### LED (cor e efeito)
+
+Sequência do app oficial (`HIDV1LightingFeature.SetLightingToDevice`), reproduzida em `Quantum910.set_led()`
+[hardware]: `0x4b=1` (iluminação ligada), e para cada grupo: SET `0x4c` (animação) e SET `0x4d` (quadro de cor),
+com ~100 ms entre os envios. Grupos: 0 logo, 1 anel, 2 entalhe (o app ainda tem grupos `0x10..0x1b` de
+indicadores de mute/volume/VU, não usados aqui). Efeitos: 0 respirando, 1 sólido, 2 onda, 3 glitch,
+4 giro horário, 5 giro anti-horário, 6 subida. O app tem 4 níveis de velocidade; só o 100 (padrão do preset
+do Q910) está confirmado [inferido para os demais].
 
 ### IDs proibidos
 

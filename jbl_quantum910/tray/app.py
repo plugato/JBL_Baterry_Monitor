@@ -82,6 +82,7 @@ class BatteryTrayApp:
         self._was_stale: Optional[bool] = None
         self._last_cache_save = 0.0
         self._reading = threading.Lock()
+        self.settings = None
 
         self.hidraw_reader: Optional[HidrawBatteryReader] = None
         self._last_hidraw_scan = 0.0
@@ -124,6 +125,10 @@ class BatteryTrayApp:
         menu.append(self.item_status)
         menu.append(self.Gtk.SeparatorMenuItem())
 
+        item_settings = self.Gtk.MenuItem(label="⚙ Configurações…")
+        item_settings.connect("activate", lambda *_: self._open_settings())
+        menu.append(item_settings)
+
         item_refresh = self.Gtk.MenuItem(label="Atualizar agora")
         item_refresh.connect("activate", lambda *_: self._tick())
         menu.append(item_refresh)
@@ -133,7 +138,7 @@ class BatteryTrayApp:
 
         # Settings (ANC, sidetone, auto power off, lighting) via HIDV1 feature reports.
         self.controls = TrayControls(self.Gtk, self.GLib, self._pyusb_device, _log)
-        self.controls.attach(menu, position=4)
+        self.controls.attach(menu, position=4, only=("anc",))
 
         item_quit = self.Gtk.MenuItem(label="Sair")
         item_quit.connect("activate", lambda *_: self._quit())
@@ -141,6 +146,15 @@ class BatteryTrayApp:
 
         menu.show_all()
         return menu
+
+    def _open_settings(self):
+        if self.settings is None:
+            from gi.repository import Gdk  # type: ignore
+
+            from .settings_window import SettingsWindow
+
+            self.settings = SettingsWindow(self.Gtk, Gdk, self.GLib, self.controls, lambda: (None, self._is_muted))
+        self.settings.show()
 
     def _pyusb_device(self):
         """The claimed pyusb device (or None when the headset is not ready / hidraw mode)."""
@@ -195,6 +209,18 @@ class BatteryTrayApp:
             return None
         return errors[0]
 
+    def _read_mic_feature(self) -> Optional[MuteSample]:
+        """Mic mute state via HIDV1 Feature 0x67 (passive 0x06 reports only arrive on changes)."""
+        dev = self._pyusb_device()
+        if dev is None:
+            return None
+        try:
+            value = Quantum910(HidV1Link.from_device(dev)).get("mic_state")
+        except Exception:  # noqa: BLE001
+            return None
+        # [hardware] Feature 0x67: 1 = microphone active, 0 = muted (opposite of report 0x06).
+        return MuteSample(muted=not bool(value), source="feature", raw_hex=f"67 {int(value):02x}", ts=time.time())
+
     def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
         """
         Read battery and mute in a single pass per reader, so mute packets are not
@@ -216,6 +242,8 @@ class BatteryTrayApp:
             last = self.last_sample
             if last is None or time.time() - last.ts > FEATURE_POLL_SECONDS:
                 battery_sample = self._read_battery_feature()
+        if mute_sample is None:
+            mute_sample = self._read_mic_feature()
         return battery_sample, mute_sample
 
     def _tick(self):

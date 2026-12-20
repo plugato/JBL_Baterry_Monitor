@@ -11,7 +11,7 @@ import time
 from typing import Any, Callable, Optional
 
 from ..device import Quantum910
-from ..protocol.hidv1 import AncMode, SidetoneLevel
+from ..protocol.hidv1 import LED_COLORS, AncMode, LightingEffect, SidetoneLevel
 from ..transport.usbhid import HidV1Link
 
 REFRESH_SECONDS = 20.0
@@ -35,6 +35,16 @@ SECTIONS = [
     ("lighting_state", "Iluminação (LED)", [
         ("Desligada", 0, 0), ("Ligada", 1, 1),
     ]),
+    ("led_color", "Cor do LED", [(n.capitalize(), rgb, rgb) for n, rgb in LED_COLORS.items()]),
+    ("led_effect", "Efeito do LED", [
+        ("Respirando", LightingEffect.BREATHING, LightingEffect.BREATHING),
+        ("Sólido", LightingEffect.SOLID, LightingEffect.SOLID),
+        ("Onda", LightingEffect.WAVE, LightingEffect.WAVE),
+        ("Glitch", LightingEffect.GLITCH, LightingEffect.GLITCH),
+        ("Giro horário", LightingEffect.SPIN_CLOCKWISE, LightingEffect.SPIN_CLOCKWISE),
+        ("Giro anti-horário", LightingEffect.SPIN_COUNTER_CLOCKWISE, LightingEffect.SPIN_COUNTER_CLOCKWISE),
+        ("Subida", LightingEffect.RISE, LightingEffect.RISE),
+    ]),
 ]
 
 
@@ -47,9 +57,11 @@ class TrayControls:
         self._last_refresh = 0.0
 
     # -- menu ------------------------------------------------------------
-    def attach(self, menu, position: int = 1) -> None:
+    def attach(self, menu, position: int = 1, only=None) -> None:
         """Flat layout (header + radio items): some panels (COSMIC) do not render nested submenus."""
         for name, title, options in SECTIONS:
+            if only is not None and name not in only:
+                continue
             menu.insert(self.Gtk.SeparatorMenuItem(), position)
             position += 1
             header = self.Gtk.MenuItem(label=title)
@@ -84,12 +96,42 @@ class TrayControls:
                 self._log(f"Controle {name}: headset indisponível")
                 return
             try:
-                got = d.set(name, value)
+                if name == "led_color":
+                    effect = d.get_led()["effect"]
+                    got = d.set_led(value, effect if isinstance(effect, LightingEffect) else LightingEffect.SOLID)["rgb"]
+                elif name == "led_effect":
+                    got = d.set_led(d.get_led()["rgb"], value)["effect"]
+                else:
+                    got = d.set(name, value)
                 self._log(f"Controle {name} -> {got!r}")
             except Exception as e:  # noqa: BLE001
                 self._log(f"Controle {name} falhou: {e}")
                 return
         self._refresh_now()
+
+    def read_snapshot(self) -> dict:
+        """Read everything the settings window shows (blocks while another write is running)."""
+        with self._busy:
+            d = self._device()
+            if d is None:
+                return {}
+            out: dict = {}
+            for name in ("battery", "firmware_version", "hardware_version", "wireless_connection", "bluetooth_state",
+                         "mic_state", "game_chat_balance", "mic_noise_reduction", "mic_agc",
+                         "anc", "sidetone", "auto_power_off", "lighting_state"):
+                try:
+                    out[name] = d.get(name)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                out["led"] = d.get_led()
+            except Exception:  # noqa: BLE001
+                pass
+            return out
+
+    def apply(self, name: str, value) -> None:
+        """Public entry for other UI (settings window): write in a worker thread."""
+        threading.Thread(target=self._apply, args=(name, value), daemon=True).start()
 
     def maybe_refresh(self) -> None:
         if time.monotonic() - self._last_refresh >= REFRESH_SECONDS and self._busy.acquire(blocking=False):
@@ -107,7 +149,12 @@ class TrayControls:
             values = {}
             for name in self._items:
                 try:
-                    values[name] = d.get(name)
+                    if name == "led_color":
+                        values[name] = tuple(d.get_led()["rgb"])
+                    elif name == "led_effect":
+                        values[name] = d.get_led()["effect"]
+                    else:
+                        values[name] = d.get(name)
                 except Exception:  # noqa: BLE001
                     pass
         finally:

@@ -80,8 +80,16 @@ python3 -m jbl_quantum910.cli --stop-tray set sidetone 2        # 0..3
 python3 -m jbl_quantum910.cli --stop-tray set auto_power_off 1h # off | 30min | 1h | 2h
 ```
 
-`--stop-tray` para o serviço do tray durante o comando e sempre o reinicia. No tray, os submenus
-**Ruído (ANC)**, **Sidetone** e **Desligar automaticamente** fazem o mesmo.
+Cor e efeito do LED (logo, anel e entalhe):
+
+```bash
+python3 -m jbl_quantum910.cli --stop-tray led roxo glitch      # cores: roxo vermelho verde azul branco laranja ciano rosa ou #rrggbb
+python3 -m jbl_quantum910.cli --stop-tray led "#00c83c" breathing   # efeitos: breathing solid wave glitch spin_* rise
+```
+
+`--stop-tray` para o serviço do tray durante o comando e sempre o reinicia. Todas as opções também estão na janela **⚙ Configurações…** do menu do tray: ruído (ANC), sidetone,
+desligamento automático, iluminação (liga/desliga, cor predefinida ou personalizada e efeito) e as
+informações do fone (conexão, firmware, hardware etc.). O menu do tray fica só com o essencial (ANC rápido).
 Reset de fábrica, atualização de firmware e dump de log nunca são enviados.
 
 ## 🔧 Requisitos
