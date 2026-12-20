@@ -71,8 +71,30 @@ Pronto: o ícone aparece na bandeja e inicia sozinho a cada login. Para remover:
 <details>
 <summary>Instalar a partir de um Release</summary>
 
+Cada Release traz três formatos: `.deb` (Ubuntu/Debian), `.AppImage` (qualquer
+distribuição) e o `.tar.gz` com o `install.sh`.
+
+**.deb** (instala em `/opt`, cria o autostart e a unit systemd de usuário):
+
 ```bash
-VERSION=1.5.0
+VERSION=1.6.0
+curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray_${VERSION}_amd64.deb
+sudo apt install ./jbl-quantum910-tray_${VERSION}_amd64.deb
+```
+
+**.AppImage** (não instala nada; roda direto):
+
+```bash
+VERSION=1.6.0
+curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray-${VERSION}-x86_64.AppImage
+chmod +x jbl-quantum910-tray-${VERSION}-x86_64.AppImage
+./jbl-quantum910-tray-${VERSION}-x86_64.AppImage
+```
+
+.tar.gz:
+
+```bash
+VERSION=1.6.0
 curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray-${VERSION}.tar.gz
 tar xzf jbl-quantum910-tray-${VERSION}.tar.gz
 cd jbl-quantum910-tray-${VERSION} && ./install.sh
