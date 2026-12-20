@@ -18,12 +18,17 @@ O padrão de bateria confirmado para este headset é:
 
 ## 📁 Estrutura do projeto
 
-- **`jbl_quantum910_tray.py`**: app do tray (principal)
+- **`jbl_quantum910/`**: pacote do app, em três camadas
+  - **`protocol/`**: constantes (VID/PID, report IDs) e parser dos pacotes, sem I/O
+  - **`transport/`**: leitura do HID via `hidraw` e `pyusb`
+  - **`tray/`**: app do tray (AppIndicator)
+- **`jbl_quantum910_tray.py`**: ponto de entrada usado pelo `install.sh` e pelo systemd (também funciona `python3 -m jbl_quantum910`)
 - **`install.sh` / `uninstall.sh`**: instala/remove como serviço no login
 - **`systemd/`**: unit file do `systemd --user`
 - **`autostart/`**: alternativa via `.desktop`
 - **`tools/`**: scripts auxiliares/experimentais de captura/análise
-- **`docs/`**: documentação detalhada (permissões, troubleshooting, etc.)
+- **`tests/`**: testes do parser (`pytest`)
+- **`docs/`**: documentação (veja `docs/PROTOCOLO.md` para o que se sabe do protocolo)
 
 ## ✅ Padrão de Bateria (confirmado)
 
@@ -58,6 +63,23 @@ Se você quiser testar só a leitura (CLI), use:
 ```bash
 sudo python3 ./jbl_battery_simple.py
 ```
+
+## 🎛️ Controles do headset (CLI e tray)
+
+O Q910 usa HIDV1 (Feature reports); detalhes em `docs/PROTOCOLO.md`.
+
+```bash
+python3 -m jbl_quantum910.cli list                 # propriedades conhecidas
+python3 -m jbl_quantum910.cli --stop-tray status   # leitura de tudo (série oculto)
+python3 -m jbl_quantum910.cli --stop-tray get anc
+python3 -m jbl_quantum910.cli --stop-tray set anc talk_through   # off | anc | talk_through
+python3 -m jbl_quantum910.cli --stop-tray set sidetone 2        # 0..3
+python3 -m jbl_quantum910.cli --stop-tray set auto_power_off 1h # off | 30min | 1h | 2h
+```
+
+`--stop-tray` para o serviço do tray durante o comando e sempre o reinicia. No tray, os submenus
+**Ruído (ANC)**, **Sidetone** e **Desligar automaticamente** fazem o mesmo.
+Reset de fábrica, atualização de firmware e dump de log nunca são enviados.
 
 ## 🔧 Requisitos
 

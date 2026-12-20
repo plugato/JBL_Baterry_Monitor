@@ -26,6 +26,11 @@ echo "==> Copiando app para ${APP_PATH}"
 cp -f "${ROOT_DIR}/jbl_quantum910_tray.py" "${APP_PATH}"
 chmod +x "${APP_PATH}"
 
+echo "==> Copiando pacote jbl_quantum910/ para ${SHARE_DIR}"
+rm -rf "${SHARE_DIR}/jbl_quantum910"
+cp -r "${ROOT_DIR}/jbl_quantum910" "${SHARE_DIR}/jbl_quantum910"
+find "${SHARE_DIR}/jbl_quantum910" -name '__pycache__' -type d -prune -exec rm -rf {} +
+
 echo "==> Criando wrapper em ${WRAPPER_PATH}"
 cat > "${WRAPPER_PATH}" <<'EOF'
 #!/usr/bin/env sh

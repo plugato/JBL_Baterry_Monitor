@@ -1,0 +1,1 @@
+"""Tray (AppIndicator) application."""
