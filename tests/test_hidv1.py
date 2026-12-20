@@ -96,3 +96,14 @@ def test_led_validation_and_color_parsing():
         parse_color("zzz")
     with pytest.raises(ValueError):
         encode_led_keyframe(0, (256, 0, 0))
+
+
+def test_set_led_speed_is_sent_and_read_back(monkeypatch):
+    import jbl_quantum910.device as devmod
+    from jbl_quantum910.protocol.hidv1 import LightingEffect
+
+    monkeypatch.setattr(devmod.time, "sleep", lambda s: None)
+    d = dev()
+    out = d.set_led((0, 200, 60), LightingEffect.WAVE, speed=50)
+    assert (0x4C, bytes([0, 50, 1])) in d.link.sets
+    assert out["speed"] == 50 or out["speed"] == d.link.mem[0x4C][1]

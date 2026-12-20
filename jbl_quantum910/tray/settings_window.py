@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Optional
 
-from ..protocol.hidv1 import LED_COLORS, LightingEffect
+from ..protocol.hidv1 import LED_COLORS, LED_SPEEDS, LightingEffect
 
 ANC_CHOICES = [("Desligado", 0), ("Cancelamento de ruído (ANC)", 1), ("Talk-through (ouvir o ambiente)", 2)]
 SIDETONE_CHOICES = [("Desligado", 0), ("Baixo", 1), ("Médio", 2), ("Alto", 3)]
@@ -15,6 +15,7 @@ EFFECT_CHOICES = [
     ("Glitch", LightingEffect.GLITCH), ("Giro horário", LightingEffect.SPIN_CLOCKWISE),
     ("Giro anti-horário", LightingEffect.SPIN_COUNTER_CLOCKWISE), ("Subida", LightingEffect.RISE),
 ]
+SPEED_CHOICES = [(f"Nível {i + 1} (valor {s}){' — padrão' if s == 100 else ''}", s) for i, s in enumerate(LED_SPEEDS)]
 BT_STATES = {0: "ocioso", 1: "conectado", 2: "pareando"}
 REFRESH_MS = 4000
 
@@ -67,12 +68,12 @@ class SettingsWindow:
     def _build(self):
         Gtk = self.Gtk
         self.win = Gtk.Window(title="JBL Quantum910 — Configurações")
-        self.win.set_default_size(460, -1)
+        self.win.set_default_size(480, 780)
         self.win.set_border_width(16)
         self.win.connect("delete-event", self._on_close)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_min_content_height(560)
+        scroll.set_min_content_height(640)
         self.win.add(scroll)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         scroll.add(box)
@@ -111,6 +112,8 @@ class SettingsWindow:
         self._row(g, 2, "Cor personalizada", self.btn_color)
         self.cb_effect = self._combo(EFFECT_CHOICES, lambda v: self.controls.apply("led_effect", v))
         self._row(g, 3, "Efeito", self.cb_effect)
+        self.cb_speed = self._combo(SPEED_CHOICES, lambda v: self.controls.apply("led_speed", v))
+        self._row(g, 4, "Velocidade da animação", self.cb_speed)
 
         g = self._section(box, "Informações do fone")
         self.info = {}
@@ -208,6 +211,7 @@ class SettingsWindow:
                 rgb = tuple(led["rgb"])
                 self._select(self.cb_preset, [(n, v) for n, v in LED_COLORS.items()], rgb)
                 self._select(self.cb_effect, EFFECT_CHOICES, led["effect"])
+                self._select(self.cb_speed, SPEED_CHOICES, led.get("speed"))
                 rgba = self.Gdk.RGBA()
                 rgba.red, rgba.green, rgba.blue, rgba.alpha = rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1.0
                 self.btn_color.set_rgba(rgba)

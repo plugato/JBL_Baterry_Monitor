@@ -65,7 +65,9 @@ class LightingEffect(IntEnum):  # [app] QECommon.LightingEffect
     RISE = 6
 
 
-# [app] default Q910 preset uses 100; the app has 4 speed steps (other values [inferido]).
+# [app] QECommon.LIGHTING_ANIMATION.LIGHTING_SPEED_RANGE = {100, 75, 50, 25} (steps of 25); the Q910 preset uses 100.
+# Whether a lower value is faster or slower is [desconhecido] (no label in the app code): compare on the LED.
+LED_SPEEDS = (100, 75, 50, 25)
 DEFAULT_LED_SPEED = 100
 
 LIGHTING_ANIMATION_ID = 0x4C  # [hardware] 3 B: group, speed, key frame count

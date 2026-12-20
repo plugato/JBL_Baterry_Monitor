@@ -57,8 +57,11 @@ class Quantum910:
         return p.decode(last)
 
     def get_led(self) -> dict:
-        """Last LED key frame written ({'group', 'rgb', 'effect'})."""
-        return self.get("lighting_keyframe")
+        """Last LED key frame written ({'group', 'rgb', 'effect', 'speed'})."""
+        led = dict(self.get("lighting_keyframe"))
+        anim = self.read_raw("lighting_animation")
+        led["speed"] = anim[1]
+        return led
 
     def set_led(self, rgb, effect=LightingEffect.SOLID, speed: int = DEFAULT_LED_SPEED,
                 groups=DEFAULT_LED_GROUPS, interval: float = 0.1) -> dict:

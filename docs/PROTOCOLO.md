@@ -51,8 +51,9 @@ Sequência do app oficial (`HIDV1LightingFeature.SetLightingToDevice`), reproduz
 [hardware]: `0x4b=1` (iluminação ligada), e para cada grupo: SET `0x4c` (animação) e SET `0x4d` (quadro de cor),
 com ~100 ms entre os envios. Grupos: 0 logo, 1 anel, 2 entalhe (o app ainda tem grupos `0x10..0x1b` de
 indicadores de mute/volume/VU, não usados aqui). Efeitos: 0 respirando, 1 sólido, 2 onda, 3 glitch,
-4 giro horário, 5 giro anti-horário, 6 subida. O app tem 4 níveis de velocidade; só o 100 (padrão do preset
-do Q910) está confirmado [inferido para os demais].
+4 giro horário, 5 giro anti-horário, 6 subida. Velocidade (`0x4c`, byte 1): o app tem 4 níveis, **100, 75, 50 e 25** [app] (extraídos de
+`LIGHTING_SPEED_RANGE`); o headset aceita e devolve os quatro [hardware]. Se o valor menor é mais
+rápido ou mais lento é [desconhecido] (sem rótulo no código do app).
 
 ### IDs proibidos
 

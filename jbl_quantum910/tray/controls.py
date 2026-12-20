@@ -11,7 +11,7 @@ import time
 from typing import Any, Callable, Optional
 
 from ..device import Quantum910
-from ..protocol.hidv1 import LED_COLORS, AncMode, LightingEffect, SidetoneLevel
+from ..protocol.hidv1 import DEFAULT_LED_SPEED, LED_COLORS, LED_SPEEDS, AncMode, LightingEffect, SidetoneLevel
 from ..transport.usbhid import HidV1Link
 
 REFRESH_SECONDS = 20.0
@@ -45,6 +45,7 @@ SECTIONS = [
         ("Giro anti-horário", LightingEffect.SPIN_COUNTER_CLOCKWISE, LightingEffect.SPIN_COUNTER_CLOCKWISE),
         ("Subida", LightingEffect.RISE, LightingEffect.RISE),
     ]),
+    ("led_speed", "Velocidade da animação do LED", [(f"Nível {i + 1} (valor {s})", s, s) for i, s in enumerate(LED_SPEEDS)]),
 ]
 
 
@@ -96,11 +97,18 @@ class TrayControls:
                 self._log(f"Controle {name}: headset indisponível")
                 return
             try:
-                if name == "led_color":
-                    effect = d.get_led()["effect"]
-                    got = d.set_led(value, effect if isinstance(effect, LightingEffect) else LightingEffect.SOLID)["rgb"]
-                elif name == "led_effect":
-                    got = d.set_led(d.get_led()["rgb"], value)["effect"]
+                if name in ("led_color", "led_effect", "led_speed"):
+                    led = d.get_led()
+                    effect = led["effect"] if isinstance(led["effect"], LightingEffect) else LightingEffect.SOLID
+                    rgb, speed = tuple(led["rgb"]), led["speed"] or DEFAULT_LED_SPEED
+                    if name == "led_color":
+                        rgb = tuple(value)
+                    elif name == "led_effect":
+                        effect = value
+                    else:
+                        speed = value
+                    new = d.set_led(rgb, effect, speed)
+                    got = {"led_color": new["rgb"], "led_effect": new["effect"], "led_speed": new["speed"]}[name]
                 else:
                     got = d.set(name, value)
                 self._log(f"Controle {name} -> {got!r}")
@@ -153,6 +161,8 @@ class TrayControls:
                         values[name] = tuple(d.get_led()["rgb"])
                     elif name == "led_effect":
                         values[name] = d.get_led()["effect"]
+                    elif name == "led_speed":
+                        values[name] = d.get_led()["speed"]
                     else:
                         values[name] = d.get(name)
                 except Exception:  # noqa: BLE001

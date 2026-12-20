@@ -1,201 +1,185 @@
-# JBL Quantum910 Battery Tray (Linux)
+<div align="center">
+
+# 🎧 JBL Quantum910 para Linux
+
+**Bateria, microfone e configurações do seu JBL Quantum910 Wireless direto na bandeja do sistema.**
+Sem o app oficial (só existe para Windows), sem `sudo` rodando o tempo todo.
 
 [![CI](https://github.com/plugato/JBL_Baterry_Monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/plugato/JBL_Baterry_Monitor/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/plugato/JBL_Baterry_Monitor)](https://github.com/plugato/JBL_Baterry_Monitor/releases/latest)
+![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Plataforma](https://img.shields.io/badge/plataforma-Linux-lightgrey)
+![Headset](https://img.shields.io/badge/headset-JBL%20Quantum910%20(0ecb%3A2088)-orange)
 
-Monitor de bateria **real** para o JBL Quantum910: mostra a **% da bateria no tray** e pode iniciar automaticamente no login via **`systemd --user`**.
+<img src="docs/img/icones.png" alt="Ícones do tray: bateria alta, média, baixa, microfone mutado e sem comunicação" width="760">
 
-O padrão de bateria confirmado para este headset é:
+</div>
 
-```
-[Report ID, Battery%]
-08 1e => 30%
-```
+---
 
-## ✅ O que este projeto faz
+## ✨ Recursos
 
-- **Tray/AppIndicator**: mostra “30%” no tray e atualiza automaticamente.
-- **Leitura confiável**: usa o mesmo método do `jbl_battery_simple.py` (PyUSB, interface 3), com fallback para hidraw (interface 3 detectada via sysfs).
-- **Serviço no login**: instala como `systemd --user` (sem precisar de root rodando o app).
-- **Ferramentas e docs**: scripts de análise e documentação foram organizados em pastas.
+| | Recurso | Detalhes |
+|---|---|---|
+| 🔋 | **Bateria no tray** | Ícone com um fone e a **% em número grande**, colorido pelo nível (verde, amarelo, vermelho). Funciona até em painéis que ignoram texto, como o COSMIC. |
+| 🎤 | **Estado do microfone** | Selo no ícone: branco = ativo; fundo escuro com borda vermelha = **mutado**. |
+| 🔇 | **Ruído (ANC)** | Desligado, Cancelamento de ruído ou Talk-through, direto no menu do tray. |
+| 🗣️ | **Sidetone** | Ouvir a própria voz: desligado, baixo, médio, alto. |
+| ⏻ | **Desligamento automático** | Nunca, 30 min, 1 h ou 2 h. |
+| 💡 | **LED (logo, anel e entalhe)** | Liga/desliga, **cor** (predefinidas ou qualquer cor RGB), **efeito** (respirando, sólido, onda, glitch, giro, subida) e **velocidade**. |
+| ⚙️ | **Janela de configurações** | Todas as opções e as informações do fone (conexão, firmware, hardware) em uma tela. |
+| 🖥️ | **CLI** | Tudo acima também por linha de comando, para scripts. |
+| 🚀 | **Inicia com o sistema** | Instala como serviço `systemd --user`. |
 
-## 📁 Estrutura do projeto
+<div align="center">
+<img src="docs/img/settings.png" alt="Janela de configurações" width="360">
+</div>
 
-- **`jbl_quantum910/`**: pacote do app, em três camadas
-  - **`protocol/`**: constantes (VID/PID, report IDs) e parser dos pacotes, sem I/O
-  - **`transport/`**: leitura do HID via `hidraw` e `pyusb`
-  - **`tray/`**: app do tray (AppIndicator)
-- **`jbl_quantum910_tray.py`**: ponto de entrada usado pelo `install.sh` e pelo systemd (também funciona `python3 -m jbl_quantum910`)
-- **`install.sh` / `uninstall.sh`**: instala/remove como serviço no login
-- **`systemd/`**: unit file do `systemd --user`
-- **`autostart/`**: alternativa via `.desktop`
-- **`tools/`**: scripts auxiliares/experimentais de captura/análise
-- **`tests/`**: testes do parser (`pytest`)
-- **`docs/`**: documentação (veja `docs/PROTOCOLO.md` para o que se sabe do protocolo)
+> **Segurança:** reset de fábrica, atualização de firmware e dump de log **nunca** são enviados.
+> Os IDs de escrita proibidos estão bloqueados no código e cobertos por testes.
 
-## ✅ Padrão de Bateria (confirmado)
+---
 
-- **Byte 0**: Report ID = `0x08`
-- **Byte 1**: bateria em % (0–100)
+## 🚀 Instalação
 
-Detalhes: `docs/PADRAO_BATERIA.md`.
-
-## 🚀 Início Rápido
-
-### 1) Verificar permissões
-
-```bash
-./check_permissions.sh
-```
-
-### 2) Configurar permissões (recomendado)
-
-```bash
-sudo ./setup_udev_rules.sh
-# Depois desconecte e reconecte o fone
-```
-
-### 3) Rodar o tray
-
-```bash
-python3 ./jbl_quantum910_tray.py
-```
-
-Se você quiser testar só a leitura (CLI), use:
-
-```bash
-sudo python3 ./jbl_battery_simple.py
-```
-
-## 🎛️ Controles do headset (CLI e tray)
-
-O Q910 usa HIDV1 (Feature reports); detalhes em `docs/PROTOCOLO.md`.
-
-```bash
-python3 -m jbl_quantum910.cli list                 # propriedades conhecidas
-python3 -m jbl_quantum910.cli --stop-tray status   # leitura de tudo (série oculto)
-python3 -m jbl_quantum910.cli --stop-tray get anc
-python3 -m jbl_quantum910.cli --stop-tray set anc talk_through   # off | anc | talk_through
-python3 -m jbl_quantum910.cli --stop-tray set sidetone 2        # 0..3
-python3 -m jbl_quantum910.cli --stop-tray set auto_power_off 1h # off | 30min | 1h | 2h
-```
-
-Cor e efeito do LED (logo, anel e entalhe):
-
-```bash
-python3 -m jbl_quantum910.cli --stop-tray led roxo glitch      # cores: roxo vermelho verde azul branco laranja ciano rosa ou #rrggbb
-python3 -m jbl_quantum910.cli --stop-tray led "#00c83c" breathing   # efeitos: breathing solid wave glitch spin_* rise
-```
-
-`--stop-tray` para o serviço do tray durante o comando e sempre o reinicia. Todas as opções também estão na janela **⚙ Configurações…** do menu do tray: ruído (ANC), sidetone,
-desligamento automático, iluminação (liga/desliga, cor predefinida ou personalizada e efeito) e as
-informações do fone (conexão, firmware, hardware etc.). O menu do tray fica só com o essencial (ANC rápido).
-Reset de fábrica, atualização de firmware e dump de log nunca são enviados.
-
-## 🔧 Requisitos
-
-### Dependências Python (CLI/leitura)
-
-```bash
-pip3 install pyusb --user
-# ou
-pip3 install hidapi --user
-```
-
-### Requisitos (Tray / AppIndicator)
-
-Para o tray, a instalação é via pacotes do sistema (não via pip):
+### 1. Dependências (Debian/Ubuntu/Pop!_OS)
 
 ```bash
 sudo apt install -y python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 python3-usb
-# (em algumas distros pode ser: gir1.2-appindicator3-0.1)
+# em algumas distros: gir1.2-appindicator3-0.1
 ```
 
-O serviço roda com `/usr/bin/python3`, então o `pyusb` precisa estar no Python do sistema (`python3-usb`), não num venv/pyenv.
+O serviço usa o `/usr/bin/python3` do sistema, então o `pyusb` precisa estar nele (`python3-usb`), não em venv/pyenv.
 
-## 🖥️ Tray (AppIndicator) - Como usar
-
-### Executar manualmente
+### 2. Permissões USB (recomendado, evita `sudo`)
 
 ```bash
-python3 ./jbl_quantum910_tray.py
+./check_permissions.sh
+sudo ./setup_udev_rules.sh   # depois, desconecte e reconecte o fone
 ```
 
-Opções úteis:
+### 3. Instalar como serviço
 
 ```bash
-python3 ./jbl_quantum910_tray.py --refresh 1.0
-python3 ./jbl_quantum910_tray.py --prefer-hidraw
-python3 ./jbl_quantum910_tray.py --no-number-icon   # ícones de bateria do tema em vez do número
-```
-
-Por padrão o ícone mostra o número da porcentagem (verde ≥40%, amarelo ≥15%, vermelho abaixo; cinza riscado = microfone mutado). Isso funciona também em painéis que ignoram o texto do AppIndicator, como o COSMIC.
-
-## 📦 Instalação (recomendado) — inicia com o sistema (login)
-
-Isso instala como **serviço `systemd --user`** (inicia quando você faz login no desktop).
-
-```bash
-chmod +x ./install.sh
+git clone https://github.com/plugato/JBL_Baterry_Monitor.git
+cd JBL_Baterry_Monitor
 ./install.sh
 ```
 
-Para remover:
+Pronto: o ícone aparece na bandeja e inicia sozinho a cada login. Para remover: `./uninstall.sh`.
+
+<details>
+<summary>Instalar a partir de um Release</summary>
 
 ```bash
-chmod +x ./uninstall.sh
-./uninstall.sh
-```
-
-### Instalar a partir de um Release
-
-```bash
-VERSION=1.4.0
+VERSION=1.5.0
 curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray-${VERSION}.tar.gz
 tar xzf jbl-quantum910-tray-${VERSION}.tar.gz
 cd jbl-quantum910-tray-${VERSION} && ./install.sh
 ```
+</details>
 
-## 🚢 CI / Deploy automático
+<details>
+<summary>Rodar sem instalar</summary>
 
-- **CI** (`.github/workflows/ci.yml`): a cada push/PR roda `ruff`, `pytest` (Python 3.9–3.13), `shellcheck` e um smoke test.
-- **Release** (`.github/workflows/release.yml`): quando o CI passa na `main` e a versão em `__version__` (`jbl_quantum910_tray.py`) ainda não tem tag, cria a tag `vX.Y.Z` e publica um GitHub Release com o `.tar.gz` + `sha256`.
+```bash
+/usr/bin/python3 ./jbl_quantum910_tray.py                 # opções: --refresh 1.0  --prefer-hidraw  --no-number-icon
+```
+</details>
 
-Para publicar uma nova versão: aumente `__version__`, faça commit e `git push` na `main`.
+---
 
-Rodar os testes localmente:
+## 🖱️ Como usar
+
+Clique no ícone da bandeja:
+
+- **Cabeçalho**: bateria e estado do microfone.
+- **⚙ Configurações…**: abre a janela com todas as opções.
+- **Atualizar agora**, **Ruído (ANC)** rápido e **Sair**.
+
+Na janela de configurações, tudo é aplicado no fone na hora e a tela se atualiza sozinha.
+
+### 💻 Linha de comando
+
+```bash
+python3 -m jbl_quantum910.cli list                          # propriedades conhecidas
+python3 -m jbl_quantum910.cli --stop-tray status            # lê tudo (número de série oculto)
+python3 -m jbl_quantum910.cli --stop-tray get anc
+python3 -m jbl_quantum910.cli --stop-tray set anc talk_through      # off | anc | talk_through
+python3 -m jbl_quantum910.cli --stop-tray set sidetone 2            # 0..3
+python3 -m jbl_quantum910.cli --stop-tray set auto_power_off 1h     # off | 30min | 1h | 2h
+```
+
+LED (logo, anel e entalhe):
+
+```bash
+python3 -m jbl_quantum910.cli --stop-tray led roxo glitch                # roxo vermelho verde azul branco laranja ciano rosa
+python3 -m jbl_quantum910.cli --stop-tray led "#00c83c" breathing        # qualquer cor #rrggbb
+python3 -m jbl_quantum910.cli --stop-tray led roxo wave --speed 50       # velocidade: 100 (padrão), 75, 50 ou 25
+# efeitos: breathing solid wave glitch spin_clockwise spin_counter_clockwise rise
+```
+
+`--stop-tray` para o serviço do tray durante o comando e sempre o reinicia (a interface HID só aceita um dono por vez).
+
+---
+
+## 🔬 Como funciona
+
+O Quantum910 fala o protocolo **HIDV1** do app oficial (JBL QuantumENGINE): cada propriedade é um *Feature report* HID na interface 3 e a bateria/mute chegam também como *Input reports*.
+Esse mapa foi obtido analisando o app oficial com engenharia reversa e **validado no headset real**, com leitura e escrita reversíveis.
+
+| Propriedade | Feature (leitura / escrita) | Valores |
+|---|---|---|
+| ANC | `0x45` / `0x46` | 0 desligado, 1 ANC, 2 talk-through |
+| Sidetone | `0x5c` / `0x5d` | 0 a 3 |
+| Desligamento automático | `0x75` | unidades de 5 min: 0, 6, 12, 24 |
+| LED liga/desliga | `0x4a` / `0x4b` | 0 / 1 |
+| LED animação e cor | `0x4c`, `0x4d` | grupo, velocidade, R, G, B, efeito |
+| Bateria | `0x49` ou report `0x08` | 0 a 100 |
+| Microfone | `0x67` ou report `0x06` | `0x67`: 1 ativo, 0 mutado |
+
+A documentação completa, com o nível de evidência de cada item (hardware, app, inferido), está em **[`docs/PROTOCOLO.md`](docs/PROTOCOLO.md)**.
+
+### 🗂️ Estrutura
+
+```
+jbl_quantum910/
+├── protocol/    constantes, parsing de pacotes e mapa HIDV1 (sem I/O)
+├── transport/   hidraw e pyusb
+├── device.py    API de alto nível (Quantum910)
+├── cli.py       linha de comando
+└── tray/        app do tray, ícones, cache e janela de configurações
+tools/           scripts de análise e captura
+tests/           testes (pytest)
+docs/            documentação e imagens
+```
+
+---
+
+## 🧪 Desenvolvimento
 
 ```bash
 pip install pytest ruff
 ruff check && pytest
 ```
 
-## 🧰 Ferramentas (scripts auxiliares)
+- **CI** (`.github/workflows/ci.yml`): a cada push/PR roda `ruff`, `pytest` (Python 3.9 a 3.13), `shellcheck` e um smoke test.
+- **Release** (`.github/workflows/release.yml`): quando o CI passa na `main` e a versão de `jbl_quantum910/__init__.py` ainda não tem tag, cria `vX.Y.Z` e publica o `.tar.gz` com `sha256`.
+  Para publicar: aumente `__version__`, faça commit e `git push`.
 
-Os scripts abaixo ficam em `tools/` e são úteis para análise/debug:
+---
 
-- `tools/jbl_battery_hidraw.py`: dump/analise completa (tem `--log`)
-- `tools/jbl_battery_monitor.py`: alternativa via pyusb
-- `tools/jbl_battery_hidapi.py`: alternativa via hidapi
-- `tools/jbl_battery_capture.py`: captura na conexão/desconexão
-- `tools/jbl_battery_force.py`: força bruta/experimental
-- `tools/find_hidraw.py`: encontra o `/dev/hidrawX`
+## 🛠️ Solução de problemas
 
-## 📝 Notas
+- **Ícone não aparece**: instale as dependências do AppIndicator (acima) e reinicie o serviço: `systemctl --user restart jbl-quantum910-tray.service`.
+- **Logs**: `journalctl --user -u jbl-quantum910-tray.service -f`.
+- **"Resource busy" na CLI**: o tray está com a interface; use `--stop-tray`.
+- **Permissão negada**: rode `sudo ./setup_udev_rules.sh` e reconecte o fone.
 
-- **IDs**: VID `0x0ecb` / PID `0x2088`
-- **HID**: interface 3, endpoint IN (usado pelo método `pyusb`)
-- **Atualização**: o headset pode ficar “quieto” — use o fone (volume/botões) pra gerar tráfego
-- **Permissões**: ideal é usar `setup_udev_rules.sh` para evitar `sudo`
+Mais detalhes em [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) e [`docs/INSTRUCOES.md`](docs/INSTRUCOES.md).
 
-## 🐛 Troubleshooting
-
-Veja:
-
-- `docs/TROUBLESHOOTING.md`
-- `docs/INSTRUCOES.md`
+---
 
 ## 📄 Licença
 
-Scripts criados para uso pessoal/educacional.
-
+Projeto pessoal/educacional, sem afiliação com a JBL ou a Harman. *JBL* e *Quantum* são marcas dos respectivos donos.

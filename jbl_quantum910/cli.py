@@ -8,7 +8,7 @@ import json
 import sys
 
 from .device import Quantum910
-from .protocol.hidv1 import PROPS, LightingEffect, parse_color
+from .protocol.hidv1 import LED_SPEEDS, PROPS, LightingEffect, parse_color
 from .transport.usbhid import DeviceBusy, HidV1Link, tray_stopped
 
 
@@ -30,7 +30,7 @@ def main(argv=None) -> int:
     ld = sub.add_parser("led", help="cor/efeito do LED: led <#rrggbb|nome> [efeito] [--speed N]")
     ld.add_argument("color", help="#rrggbb ou nome (roxo, vermelho, verde, azul, branco, laranja, ciano, rosa)")
     ld.add_argument("effect", nargs="?", default="solid", help="breathing|solid|wave|glitch|spin_*|rise")
-    ld.add_argument("--speed", type=int, default=100)
+    ld.add_argument("--speed", type=int, choices=LED_SPEEDS, default=100, help="100 (padrão), 75, 50 ou 25")
     a = ap.parse_args(argv)
 
     if a.cmd == "list":
