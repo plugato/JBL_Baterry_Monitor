@@ -23,6 +23,7 @@ Sem o app oficial (só existe para Windows), sem `sudo` rodando o tempo todo.
 |---|---|---|
 | 🔋 | **Bateria no tray** | Ícone com um fone e a **% em número grande**, colorido pelo nível (verde, amarelo, vermelho). Funciona até em painéis que ignoram texto, como o COSMIC. |
 | 🎤 | **Estado do microfone** | Selo no ícone: branco = ativo; fundo escuro com borda vermelha = **mutado**. |
+| 🔔 | **Aviso de ligado/desligado** | Notificação na tela quando o fone **liga ou desliga**. Com o fone desligado, o ícone fica como "sem comunicação" e a bateria mostrada vira "desatualizada". |
 | 🔇 | **Ruído (ANC)** | Desligado, Cancelamento de ruído ou Talk-through, direto no menu do tray. |
 | 🗣️ | **Sidetone** | Ouvir a própria voz: desligado, baixo, médio, alto. |
 | ⏻ | **Desligamento automático** | Nunca, 30 min, 1 h ou 2 h. |
@@ -77,7 +78,7 @@ distribuição) e o `.tar.gz` com o `install.sh`.
 **.deb** (instala em `/opt`, cria o autostart e a unit systemd de usuário):
 
 ```bash
-VERSION=1.6.0
+VERSION=1.7.0
 curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray_${VERSION}_amd64.deb
 sudo apt install ./jbl-quantum910-tray_${VERSION}_amd64.deb
 ```
@@ -85,7 +86,7 @@ sudo apt install ./jbl-quantum910-tray_${VERSION}_amd64.deb
 **.AppImage** (não instala nada; roda direto):
 
 ```bash
-VERSION=1.6.0
+VERSION=1.7.0
 curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray-${VERSION}-x86_64.AppImage
 chmod +x jbl-quantum910-tray-${VERSION}-x86_64.AppImage
 ./jbl-quantum910-tray-${VERSION}-x86_64.AppImage
@@ -94,7 +95,7 @@ chmod +x jbl-quantum910-tray-${VERSION}-x86_64.AppImage
 .tar.gz:
 
 ```bash
-VERSION=1.6.0
+VERSION=1.7.0
 curl -LO https://github.com/plugato/JBL_Baterry_Monitor/releases/download/v${VERSION}/jbl-quantum910-tray-${VERSION}.tar.gz
 tar xzf jbl-quantum910-tray-${VERSION}.tar.gz
 cd jbl-quantum910-tray-${VERSION} && ./install.sh

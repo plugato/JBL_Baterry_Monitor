@@ -36,7 +36,7 @@ Os report IDs `0x86/0x87/0x88` do HIDV3 **não existem** no Q910 [hardware].
 | hardware_version | `0x50` | — | 2 B | hardware |
 | serial | `0x61` | — | 16 B ASCII (nunca registrado) | hardware |
 | game_chat_balance | `0x62` | — | somente leitura | hardware |
-| wireless_connection | `0x68` | — | 1 = conectado | hardware |
+| wireless_connection | `0x68` | — | **1 = fone ligado e com link no dongle, 0 = desligado.** Confirmado ligando e desligando o fone (0 → 1 em ~3 s). Com 0, o dongle devolve a bateria e o mic em cache (valores velhos); logo após virar 1 a bateria pode ler 255 por instantes. O app oficial usa a mesma feature (`HIDV1WirelessConnectionStateProp`, relatório passivo `0x09`, inferido) para ressincronizar ao reconectar. | hardware |
 | bluetooth_state | `0x47` | — | 0 ocioso, 1 conectado, 2 pareando | app |
 | mic_state | `0x67` | — | **1 = mic ativo, 0 = mutado** (confirmado pelo usuário no headset); SET dá STALL | hardware |
 | mic_noise_reduction | `0x63`/`0x64` | — | SET aceito sem efeito: tratado como leitura | hardware |

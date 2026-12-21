@@ -144,3 +144,52 @@ def test_ensure_number_icon_writes_file(tmp_path):
     assert name == "jbl-quantum910-v6-42-muted"
     assert tray.ensure_number_icon(42, False, str(tmp_path), stale=True) == "jbl-quantum910-v6-42-stale"
     assert any(p.name.startswith(name) for p in tmp_path.iterdir())
+
+
+class _FakeNotifier:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, summary, body="", icon="audio-headset"):
+        self.sent.append(summary)
+
+
+def _bare_app():
+    from jbl_quantum910.tray.app import BatteryTrayApp
+
+    app = object.__new__(BatteryTrayApp)
+    app._wireless = None
+    app._last_logged_percent = 30
+    app.last_sample = BatterySample(percent=30, source="feature", raw_hex="49 1e", ts=0.0)
+    app.notifier = _FakeNotifier()
+    app.prefer_pyusb = True
+    app.hidraw_reader = None
+    app.pyusb_reader = type("R", (), {"last_error": None})()  # healthy reader
+    return app
+
+
+def test_wireless_first_reading_does_not_notify():
+    app = _bare_app()
+    app._apply_wireless(True)
+    assert app._wireless is True
+    assert app.notifier.sent == []
+
+
+def test_wireless_transitions_notify_once_each():
+    app = _bare_app()
+    app._apply_wireless(True)
+    app._apply_wireless(True)  # no change: silent
+    app._apply_wireless(None)  # unreadable: ignored, state kept
+    app._apply_wireless(False)
+    app._apply_wireless(False)
+    app._apply_wireless(True)
+    assert app.notifier.sent == ["Fone desligado", "Fone ligado"]
+    assert app._last_logged_percent is None  # battery is logged again after reconnecting
+
+
+def test_wireless_off_marks_battery_stale():
+    app = _bare_app()
+    app._apply_wireless(True)
+    assert app._is_stale() is False
+    app._apply_wireless(False)
+    assert app._is_stale() is True

@@ -19,6 +19,7 @@ from ..transport.usbhid import HidV1Link
 from .cache import CACHE_SOURCE, format_age as _format_age, load_cached_battery, save_cached_battery
 from .controls import TrayControls
 from .icons import battery_icon_name, ensure_number_icon, number_icon_dir as _number_icon_dir
+from .notify import Notifier
 
 # Passive reports (08 xx) only arrive when the level changes: query actively when older than this.
 FEATURE_POLL_SECONDS = 30.0
@@ -69,6 +70,9 @@ class BatteryTrayApp:
         self.number_icon = number_icon
 
         self.Gtk, self.GLib, self.AppIndicator = _import_appindicator()
+        from gi.repository import Gio  # type: ignore
+
+        self.notifier = Notifier(Gio, self.GLib)
 
         # Start from the last saved reading so a restart doesn't show "?" until
         # the headset happens to send a new battery report.
@@ -80,6 +84,8 @@ class BatteryTrayApp:
         self._last_logged_percent: Optional[int] = None
         self._is_muted: bool = False
         self._was_stale: Optional[bool] = None
+        # Feature 0x68: headset <-> dongle radio link. None until the first successful read.
+        self._wireless: Optional[bool] = None
         self._last_cache_save = 0.0
         self._reading = threading.Lock()
         self.settings = None
@@ -209,6 +215,16 @@ class BatteryTrayApp:
             return None
         return errors[0]
 
+    def _read_wireless_connection(self) -> Optional[bool]:
+        """Feature 0x68: 1 = headset linked to the dongle, 0 = headset off / out of range."""
+        dev = self._pyusb_device()
+        if dev is None:
+            return None
+        try:
+            return bool(Quantum910(HidV1Link.from_device(dev)).get("wireless_connection"))
+        except Exception:  # noqa: BLE001
+            return None
+
     def _read_mic_feature(self) -> Optional[MuteSample]:
         """Mic mute state via HIDV1 Feature 0x67 (passive 0x06 reports only arrive on changes)."""
         dev = self._pyusb_device()
@@ -221,10 +237,10 @@ class BatteryTrayApp:
         # [hardware] Feature 0x67: 1 = microphone active, 0 = muted (opposite of report 0x06).
         return MuteSample(muted=not bool(value), source="feature", raw_hex=f"67 {int(value):02x}", ts=time.time())
 
-    def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample]]:
+    def _read_all_once(self) -> tuple[Optional[BatterySample], Optional[MuteSample], Optional[bool]]:
         """
         Read battery and mute in a single pass per reader, so mute packets are not
-        discarded by a separate battery-only read.
+        discarded by a separate battery-only read. Also returns the headset link state.
         """
         hidraw_broken = self.hidraw_reader is None or self.hidraw_reader.last_error is not None
         if hidraw_broken and time.monotonic() - self._last_hidraw_scan >= self.HIDRAW_RESCAN_SECONDS:
@@ -238,13 +254,17 @@ class BatteryTrayApp:
             mute_sample = mute_sample or mute
             if battery_sample is not None:
                 break
+        wireless = self._read_wireless_connection()
+        if wireless is False:
+            # Headset is off: the dongle only echoes its last cached values, so don't poll them.
+            return None, None, False
         if battery_sample is None:
             last = self.last_sample
             if last is None or time.time() - last.ts > FEATURE_POLL_SECONDS:
                 battery_sample = self._read_battery_feature()
         if mute_sample is None:
             mute_sample = self._read_mic_feature()
-        return battery_sample, mute_sample
+        return battery_sample, mute_sample, wireless
 
     def _tick(self):
         """Timer: do the (blocking) USB reads off the GTK thread so the menu stays responsive."""
@@ -256,7 +276,7 @@ class BatteryTrayApp:
                 result = self._read_all_once()
             except Exception as e:  # noqa: BLE001
                 _log(f"Erro na leitura: {e}")
-                result = (None, None)
+                result = (None, None, None)
             finally:
                 self._reading.release()
             self.GLib.idle_add(self._apply_reads, *result)
@@ -264,7 +284,22 @@ class BatteryTrayApp:
         threading.Thread(target=work, daemon=True).start()
         return True  # keep timer
 
-    def _apply_reads(self, battery_sample, mute_sample):
+    def _apply_wireless(self, wireless: Optional[bool]) -> None:
+        """Track the headset link and notify on power-on / power-off (never on the first reading)."""
+        if wireless is None or wireless == self._wireless:
+            return
+        previous, self._wireless = self._wireless, wireless
+        _log("Fone ligado (link sem fio ativo)" if wireless else "Fone desligado (sem link sem fio)")
+        if previous is None:
+            return  # first reading at startup: just record the state
+        if wireless:
+            self._last_logged_percent = None  # re-log the battery once the headset reports again
+            self.notifier.send("Fone ligado", "JBL Quantum910 conectado ao dongle.")
+        else:
+            self.notifier.send("Fone desligado", "JBL Quantum910 sem link com o dongle.")
+
+    def _apply_reads(self, battery_sample, mute_sample, wireless=None):
+        self._apply_wireless(wireless)
         if battery_sample is not None:
             self.last_sample = battery_sample
             percent_changed = self._last_logged_percent != battery_sample.percent
@@ -299,6 +334,8 @@ class BatteryTrayApp:
         Not time-based: the headset only reports battery on connect and when the value
         changes, so a long gap between reports is normal.
         """
+        if self._wireless is False:
+            return self.last_sample is not None
         return self.last_sample is not None and self._last_error() is not None
 
     def _icon_name(self, percent: Optional[int], stale: bool) -> str:
